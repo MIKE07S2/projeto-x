@@ -1,0 +1,611 @@
+```lua
+--[[
+    Projeto X
+    Versão: 1.0.0
+]]
+
+local Utils = {}
+
+local Cache = {
+    Players = {},
+    Parts = {},
+    Drawings = {}
+}
+
+function Utils.ClearCache()
+    Cache.Players = {}
+    Cache.Parts = {}
+    Cache.Drawings = {}
+end
+
+function Utils.GetValidPlayers(teamCheck, ignoreNPCs, ignoreInvisible)
+    local players = game:GetService("Players"):GetPlayers()
+    local validPlayers = {}
+    local localPlayer = game:GetService("Players").LocalPlayer
+    local character = localPlayer.Character
+    
+    for _, player in ipairs(players) do
+        if player == localPlayer then continue end
+        if teamCheck and player.Team == localPlayer.Team then continue end
+        if ignoreNPCs and player:GetAttribute("IsNPC") then continue end
+        if ignoreInvisible and player.Character and player.Character:FindFirstChild("Humanoid") then
+            local humanoid = player.Character.Humanoid
+            if humanoid:GetState() == Enum.HumanoidStateType.Dead then continue end
+        end
+        table.insert(validPlayers, player)
+    end
+    
+    return validPlayers
+end
+
+function Utils.GetBodyPart(character, partType)
+    local parts = {
+        ["Head"] = "Head",
+        ["Torso"] = "UpperTorso",
+        ["HumanoidRootPart"] = "HumanoidRootPart"
+    }
+    local partName = parts[partType] or "HumanoidRootPart"
+    return character:FindFirstChild(partName)
+end
+
+function Utils.HexToColor3(hex)
+    hex = hex:gsub("#", "")
+    local r = tonumber(hex:sub(1,2), 16) / 255
+    local g = tonumber(hex:sub(3,4), 16) / 255
+    local b = tonumber(hex:sub(5,6), 16) / 255
+    return Color3.new(r, g, b)
+end
+
+function Utils.IsInFOV(targetPosition, fovRadius, camera)
+    local camera = camera or workspace.CurrentCamera
+    local viewportPoint, onScreen = camera:WorldToViewportPoint(targetPosition)
+    if not onScreen then return false end
+    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+    local distance = (Vector2.new(viewportPoint.X, viewportPoint.Y) - screenCenter).Magnitude
+    return distance <= fovRadius
+end
+
+function Utils.GetClosestTarget(targets, fovRadius, camera)
+    local camera = camera or workspace.CurrentCamera
+    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+    local closestTarget = nil
+    local closestDistance = math.huge
+    
+    for _, target in ipairs(targets) do
+        if target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+            local position = target.Character.HumanoidRootPart.Position
+            local viewportPoint, onScreen = camera:WorldToViewportPoint(position)
+            if onScreen then
+                local distance = (Vector2.new(viewportPoint.X, viewportPoint.Y) - screenCenter).Magnitude
+                if distance < closestDistance and distance <= fovRadius then
+                    closestDistance = distance
+                    closestTarget = target
+                end
+            end
+        end
+    end
+    
+    return closestTarget, closestDistance
+end
+
+function Utils.SmoothCameraRotation(currentCFrame, targetCFrame, smoothing)
+    return currentCFrame:Lerp(targetCFrame, smoothing)
+end
+
+local DrawingManager = {}
+local Drawings = {}
+
+function DrawingManager.CreateDrawing(type, properties)
+    local drawing = Drawing.new(type)
+    for prop, value in pairs(properties) do
+        if drawing[prop] ~= nil then
+            drawing[prop] = value
+        end
+    end
+    table.insert(Drawings, drawing)
+    return drawing
+end
+
+function DrawingManager.CreateBoxESP(player, properties)
+    local character = player.Character
+    if not character then return end
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoidRootPart then return end
+    
+    local box = DrawingManager.CreateDrawing("Square", {
+        Color = properties.color or Color3.new(1, 0, 0),
+        Thickness = properties.thickness or 2,
+        Transparency = properties.transparency or 0.5,
+        Filled = properties.filled or false,
+        Visible = false
+    })
+    return box
+end
+
+function DrawingManager.CreateSkeletonESP(player, properties)
+    local character = player.Character
+    if not character then return end
+    local joints = {}
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    
+    local jointPositions = {
+        {"Head", "UpperTorso"},
+        {"LeftUpperArm", "LeftLowerArm", "LeftHand"},
+        {"RightUpperArm", "RightLowerArm", "RightHand"},
+        {"LeftUpperLeg", "LeftLowerLeg", "LeftFoot"},
+        {"RightUpperLeg", "RightLowerLeg", "RightFoot"}
+    }
+    
+    for _, joint in ipairs(jointPositions) do
+        local line = DrawingManager.CreateDrawing("Line", {
+            Color = properties.color or Color3.new(0, 1, 0),
+            Thickness = properties.thickness or 2,
+            Transparency = properties.transparency or 0.5,
+            Visible = false
+        })
+        table.insert(joints, line)
+    end
+    
+    return joints
+end
+
+function DrawingManager.CreateTracers(player, properties)
+    local character = player.Character
+    if not character then return end
+    local tracer = DrawingManager.CreateDrawing("Line", {
+        Color = properties.color or Color3.new(0, 0, 1),
+        Thickness = properties.thickness or 2,
+        Transparency = properties.transparency or 0.5,
+        Visible = false
+    })
+    return tracer
+end
+
+function DrawingManager.CreateNameESP(player, properties)
+    local text = DrawingManager.CreateDrawing("Text", {
+        Text = player.Name,
+        Color = properties.color or Color3.new(1, 1, 1),
+        Size = properties.size or 14,
+        Center = true,
+        Outline = true,
+        OutlineColor = Color3.new(0, 0, 0),
+        Visible = false
+    })
+    return text
+end
+
+function DrawingManager.CreateHealthESP(player, properties)
+    local healthBar = DrawingManager.CreateDrawing("Square", {
+        Color = Color3.new(0, 1, 0),
+        Thickness = 1,
+        Transparency = 0.5,
+        Filled = true,
+        Visible = false
+    })
+    local healthText = DrawingManager.CreateDrawing("Text", {
+        Text = "100%",
+        Color = properties.color or Color3.new(1, 1, 1),
+        Size = properties.size or 12,
+        Center = true,
+        Visible = false
+    })
+    return healthBar, healthText
+end
+
+function DrawingManager.CreateDistanceESP(player, properties)
+    local distanceText = DrawingManager.CreateDrawing("Text", {
+        Text = "0",
+        Color = properties.color or Color3.new(1, 1, 0),
+        Size = properties.size or 12,
+        Center = true,
+        Outline = true,
+        OutlineColor = Color3.new(0, 0, 0),
+        Visible = false
+    })
+    return distanceText
+end
+
+function DrawingManager.CreateFOVCircle(properties)
+    local circle = DrawingManager.CreateDrawing("Circle", {
+        Color = properties.color or Color3.new(1, 1, 1),
+        Thickness = properties.thickness or 2,
+        Transparency = properties.transparency or 0.5,
+        Filled = false,
+        NumSides = 64,
+        Radius = properties.radius or 100,
+        Visible = false
+    })
+    return circle
+end
+
+function DrawingManager.ClearDrawings()
+    for _, drawing in ipairs(Drawings) do
+        drawing:Remove()
+    end
+    Drawings = {}
+end
+
+function DrawingManager.RemovePlayerDrawings(player)
+    local toRemove = {}
+    for i, drawing in ipairs(Drawings) do
+        if drawing.Player == player then
+            drawing:Remove()
+            table.insert(toRemove, i)
+        end
+    end
+    for i = #toRemove, 1, -1 do
+        table.remove(Drawings, toRemove[i])
+    end
+end
+
+function DrawingManager.GetAllDrawings()
+    return Drawings
+end
+
+local Visual = {}
+
+local Settings = {
+    BoxESP = {
+        Enabled = false,
+        Filled = false,
+        Outline = true,
+        Thickness = 2,
+        Transparency = 0.5,
+        Color = Color3.new(1, 0, 0)
+    },
+    Skeleton = {
+        Enabled = false,
+        Color = Color3.new(0, 1, 0),
+        Thickness = 2,
+        Transparency = 0.5
+    },
+    Chams = {
+        Enabled = false,
+        VisibleColor = Color3.new(0, 1, 0),
+        HiddenColor = Color3.new(1, 0, 0),
+        Rainbow = false,
+        Transparency = 0.5
+    },
+    Tracers = {
+        Enabled = false,
+        Origin = "Bottom",
+        Color = Color3.new(0, 0, 1),
+        Thickness = 2
+    },
+    Distance = {
+        Enabled = false,
+        Color = Color3.new(1, 1, 0),
+        Font = "Arial",
+        Scale = 1
+    },
+    NameESP = {
+        Enabled = false,
+        Color = Color3.new(1, 1, 1),
+        Size = 14
+    },
+    HealthESP = {
+        Enabled = false,
+        ShowBar = true,
+        ShowValue = true,
+        Color = Color3.new(0, 1, 0)
+    },
+    RainbowESP = {
+        Enabled = false,
+        Speed = 1
+    },
+    TeamCheck = true,
+    IgnoreNPCs = true,
+    IgnoreInvisible = true,
+    VisibilityCheck = true,
+    MaxDistance = 250
+}
+
+local VisualCache = {
+    Players = {},
+    Drawings = {}
+}
+
+function Visual.UpdateESP()
+    local localPlayer = game:GetService("Players").LocalPlayer
+    local camera = workspace.CurrentCamera
+    local players = Utils.GetValidPlayers(
+        Settings.TeamCheck,
+        Settings.IgnoreNPCs,
+        Settings.IgnoreInvisible
+    )
+    
+    DrawingManager.ClearDrawings()
+    
+    for _, player in ipairs(players) do
+        local character = player.Character
+        if not character then continue end
+        local humanoid = character:FindFirstChild("Humanoid")
+        if not humanoid or humanoid.Health <= 0 then continue end
+        local rootPart = character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then continue end
+        
+        local distance = (rootPart.Position - camera.CFrame.Position).Magnitude
+        if distance > Settings.MaxDistance then continue end
+        
+        local viewportPoint, onScreen = camera:WorldToViewportPoint(rootPart.Position)
+        if not onScreen and Settings.VisibilityCheck then continue end
+        
+        if Settings.BoxESP.Enabled then
+            Visual.UpdateBoxESP(player, viewportPoint, distance)
+        end
+        if Settings.Skeleton.Enabled then
+            Visual.UpdateSkeletonESP(player, viewportPoint)
+        end
+        if Settings.Tracers.Enabled then
+            Visual.UpdateTracers(player, viewportPoint)
+        end
+        if Settings.Distance.Enabled then
+            Visual.UpdateDistanceESP(player, viewportPoint, distance)
+        end
+        if Settings.NameESP.Enabled then
+            Visual.UpdateNameESP(player, viewportPoint)
+        end
+        if Settings.HealthESP.Enabled then
+            Visual.UpdateHealthESP(player, viewportPoint, humanoid.Health)
+        end
+    end
+end
+
+function Visual.UpdateBoxESP(player, viewportPoint, distance)
+    local character = player.Character
+    if not character then return end
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    
+    local size = humanoid:GetRenderBounds()
+    local scale = 1 / (distance / 10 + 1)
+    local width = size.X * scale * 2
+    local height = size.Y * scale * 2
+    
+    local box = DrawingManager.CreateDrawing("Square", {
+        Position = Vector2.new(viewportPoint.X - width/2, viewportPoint.Y - height/2),
+        Size = Vector2.new(width, height),
+        Color = Settings.BoxESP.Color,
+        Thickness = Settings.BoxESP.Thickness,
+        Transparency = Settings.BoxESP.Transparency,
+        Filled = Settings.BoxESP.Filled,
+        Outline = Settings.BoxESP.Outline,
+        Visible = true,
+        Player = player
+    })
+end
+
+function Visual.UpdateSkeletonESP(player, viewportPoint)
+    local character = player.Character
+    if not character then return end
+    local joints = {}
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    
+    local points = {
+        Head = character:FindFirstChild("Head"),
+        UpperTorso = character:FindFirstChild("UpperTorso"),
+        LowerTorso = character:FindFirstChild("LowerTorso"),
+        LeftUpperArm = character:FindFirstChild("LeftUpperArm"),
+        LeftLowerArm = character:FindFirstChild("LeftLowerArm"),
+        LeftHand = character:FindFirstChild("LeftHand"),
+        RightUpperArm = character:FindFirstChild("RightUpperArm"),
+        RightLowerArm = character:FindFirstChild("RightLowerArm"),
+        RightHand = character:FindFirstChild("RightHand"),
+        LeftUpperLeg = character:FindFirstChild("LeftUpperLeg"),
+        LeftLowerLeg = character:FindFirstChild("LeftLowerLeg"),
+        LeftFoot = character:FindFirstChild("LeftFoot"),
+        RightUpperLeg = character:FindFirstChild("RightUpperLeg"),
+        RightLowerLeg = character:FindFirstChild("RightLowerLeg"),
+        RightFoot = character:FindFirstChild("RightFoot")
+    }
+    
+    local jointPairs = {
+        {"Head", "UpperTorso"},
+        {"UpperTorso", "LowerTorso"},
+        {"UpperTorso", "LeftUpperArm"},
+        {"LeftUpperArm", "LeftLowerArm"},
+        {"LeftLowerArm", "LeftHand"},
+        {"UpperTorso", "RightUpperArm"},
+        {"RightUpperArm", "RightLowerArm"},
+        {"RightLowerArm", "RightHand"},
+        {"LowerTorso", "LeftUpperLeg"},
+        {"LeftUpperLeg", "LeftLowerLeg"},
+        {"LeftLowerLeg", "LeftFoot"},
+        {"LowerTorso", "RightUpperLeg"},
+        {"RightUpperLeg", "RightLowerLeg"},
+        {"RightLowerLeg", "RightFoot"}
+    }
+    
+    local camera = workspace.CurrentCamera
+    
+    for _, pair in ipairs(jointPairs) do
+        local part1 = points[pair[1]]
+        local part2 = points[pair[2]]
+        if part1 and part2 then
+            local pos1, onScreen1 = camera:WorldToViewportPoint(part1.Position)
+            local pos2, onScreen2 = camera:WorldToViewportPoint(part2.Position)
+            if onScreen1 and onScreen2 then
+                local line = DrawingManager.CreateDrawing("Line", {
+                    From = Vector2.new(pos1.X, pos1.Y),
+                    To = Vector2.new(pos2.X, pos2.Y),
+                    Color = Settings.Skeleton.Color,
+                    Thickness = Settings.Skeleton.Thickness,
+                    Transparency = Settings.Skeleton.Transparency,
+                    Visible = true,
+                    Player = player
+                })
+                table.insert(joints, line)
+            end
+        end
+    end
+    
+    return joints
+end
+
+function Visual.UpdateTracers(player, viewportPoint)
+    local camera = workspace.CurrentCamera
+    local screenSize = camera.ViewportSize
+    local originPoint = Vector2.new(screenSize.X / 2, screenSize.Y)
+    
+    if Settings.Tracers.Origin == "Center" then
+        originPoint = Vector2.new(screenSize.X / 2, screenSize.Y / 2)
+    elseif Settings.Tracers.Origin == "Mouse" then
+        originPoint = game:GetService("UserInputService"):GetMouseLocation()
+    end
+    
+    local tracer = DrawingManager.CreateDrawing("Line", {
+        From = originPoint,
+        To = Vector2.new(viewportPoint.X, viewportPoint.Y),
+        Color = Settings.Tracers.Color,
+        Thickness = Settings.Tracers.Thickness,
+        Visible = true,
+        Player = player
+    })
+end
+
+function Visual.UpdateDistanceESP(player, viewportPoint, distance)
+    local distanceText = DrawingManager.CreateDrawing("Text", {
+        Text = string.format("%.0f", distance) .. " studs",
+        Position = Vector2.new(viewportPoint.X, viewportPoint.Y + 20),
+        Color = Settings.Distance.Color,
+        Size = 12 * Settings.Distance.Scale,
+        Center = true,
+        Outline = true,
+        OutlineColor = Color3.new(0, 0, 0),
+        Visible = true,
+        Player = player
+    })
+end
+
+function Visual.UpdateNameESP(player, viewportPoint)
+    local nameText = DrawingManager.CreateDrawing("Text", {
+        Text = player.Name,
+        Position = Vector2.new(viewportPoint.X, viewportPoint.Y - 30),
+        Color = Settings.NameESP.Color,
+        Size = Settings.NameESP.Size,
+        Center = true,
+        Outline = true,
+        OutlineColor = Color3.new(0, 0, 0),
+        Visible = true,
+        Player = player
+    })
+end
+
+function Visual.UpdateHealthESP(player, viewportPoint, health)
+    local maxHealth = 100
+    local healthPercent = health / maxHealth
+    
+    local healthBar = DrawingManager.CreateDrawing("Square", {
+        Position = Vector2.new(viewportPoint.X - 25, viewportPoint.Y - 10),
+        Size = Vector2.new(50 * healthPercent, 5),
+        Color = Color3.new(1 - healthPercent, healthPercent, 0),
+        Thickness = 1,
+        Transparency = 0.5,
+        Filled = true,
+        Visible = Settings.HealthESP.ShowBar,
+        Player = player
+    })
+    
+    if Settings.HealthESP.ShowValue then
+        local healthText = DrawingManager.CreateDrawing("Text", {
+            Text = string.format("%.0f%%", healthPercent * 100),
+            Position = Vector2.new(viewportPoint.X, viewportPoint.Y + 5),
+            Color = Color3.new(1, 1, 1),
+            Size = 12,
+            Center = true,
+            Outline = true,
+            OutlineColor = Color3.new(0, 0, 0),
+            Visible = true,
+            Player = player
+        })
+    end
+end
+
+function Visual.ApplyRainbowESP(deltaTime)
+    if not Settings.RainbowESP.Enabled then return end
+    local hue = (tick() * Settings.RainbowESP.Speed) % 1
+    local color = Color3.fromHSV(hue, 1, 1)
+    for _, drawing in ipairs(DrawingManager.GetAllDrawings()) do
+        if drawing.Player then
+            drawing.Color = color
+        end
+    end
+end
+
+function Visual.UpdateChams(player)
+    local character = player.Character
+    if not character then return end
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local materialVariant = Instance.new("MaterialVariant")
+            materialVariant.Color = Settings.Chams.VisibleColor
+            if Settings.Chams.Rainbow then
+                local hue = (tick() * Settings.RainbowESP.Speed) % 1
+                materialVariant.Color = Color3.fromHSV(hue, 1, 1)
+            end
+            materialVariant.Material = Enum.Material.Neon
+            materialVariant.Transparency = Settings.Chams.Transparency
+            local isVisible = part:IsDescendantOf(workspace) and part.Transparency < 1
+            materialVariant.Enabled = isVisible
+            part.MaterialVariant = materialVariant
+        end
+    end
+end
+
+function Visual.ClearChams(player)
+    local character = player.Character
+    if not character then return end
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") and part.MaterialVariant then
+            part.MaterialVariant:Destroy()
+        end
+    end
+end
+
+local Camera = {}
+
+local CameraSettings = {
+    FOV = {
+        Enabled = false,
+        Radius = 100,
+        Color = Color3.new(1, 1, 1),
+        Thickness = 2,
+        Transparency = 0.5
+    },
+    Aimbot = {
+        Enabled = false,
+        Smoothing = 0.1,
+        BodyPart = "Head",
+        FOVRadius = 200,
+        Triggerbot = false,
+        AutoShoot = false,
+        TeamCheck = true
+    }
+}
+
+local FOVCircle = nil
+local CurrentTarget = nil
+
+function Camera.UpdateFOVCircle()
+    local camera = workspace.CurrentCamera
+    local screenSize = camera.ViewportSize
+    
+    if CameraSettings.FOV.Enabled then
+        if not FOVCircle then
+            FOVCircle = DrawingManager.CreateDrawing("Circle", {
+                Position = Vector2.new(screenSize.X / 2, screenSize.Y / 2),
+                Radius = CameraSettings.FOV.Radius,
+                Color = CameraSettings.FOV.Color,
+                Thickness = CameraSettings.FOV.Thickness,
+                Transparency = CameraSettings.FOV.Transparency,
+                Filled = false,
+                NumSides = 64,
+                Visible = true
+            })
+        else
+            FOVCircle.Radius = CameraSettings.FOV.Radius
+            FOVCircle.Color = CameraSettings.FOV.Color
+            FOVCircle.Thickness = CameraSettings.FOV.Thickness
+            FOVCircle.Transparency = CameraSettings.FOV.Transpa
